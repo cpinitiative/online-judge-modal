@@ -3,8 +3,11 @@ import traceback
 from dataclasses import dataclass
 from fastapi.responses import PlainTextResponse, StreamingResponse
 import modal
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
+from typing import Literal
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 import requests
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -147,7 +150,47 @@ class JudgeRequest(BaseModel):
     problem_id: str
     source_code: str
     compiler_options: str
-    language: str
+    language: Literal["cpp", "java21", "py12"]
+
+
+def describe_validation_error(error: dict) -> str:
+    """A readable one-line description of one of pydantic's validation errors."""
+    if error["type"] in ("json_invalid", "value_error.jsondecode"):
+        return "the request body isn't valid JSON"
+    location = [str(part) for part in error["loc"] if part != "body"]
+    field = ".".join(location)
+    if not field:
+        # The problem is with the body as a whole, not a field.
+        return "the request body must be a JSON object"
+    if error["type"] in ("missing", "value_error.missing"):
+        return f"missing required field '{field}'"
+    return f"'{field}': {error['msg']}"
+
+
+@web_app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(request: Request, exc: RequestValidationError):
+    """
+    Replaces FastAPI's default 422 body with a message the IDE can show as is, e.g.
+    "Invalid request: missing required field 'source_code'. ...". The default one is a
+    list of pydantic internals (`{"loc": ["body", "source_code"], "type": "missing"}`).
+    """
+    errors = exc.errors()
+    message = "Invalid request: " + "; ".join(
+        describe_validation_error(error) for error in errors
+    )
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": f"{message}. /judge expects a JSON object with the strings "
+            "problem_id, source_code and compiler_options, and language "
+            "(one of cpp, java21, py12).",
+            # Machine-readable details, without echoing the submitted code back.
+            "errors": [
+                {"loc": list(error["loc"]), "type": error["type"], "msg": error["msg"]}
+                for error in errors
+            ],
+        },
+    )
 
 
 @web_app.post("/judge")
