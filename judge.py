@@ -62,6 +62,15 @@ class JudgeOneParams:
     result_attrs: dict
 
 
+def outputs_match(actual: str, expected: str) -> bool:
+    """Compare outputs ignoring trailing whitespace on each line (as USACO does)."""
+
+    def normalize(text: str) -> list[str]:
+        return [line.rstrip() for line in text.strip().splitlines()]
+
+    return normalize(actual) == normalize(expected)
+
+
 @app.function(region="us-east", cloud="aws")
 def judge_one(
     params: JudgeOneParams,
@@ -111,7 +120,7 @@ def judge_one(
         # Naive grader: Check for identical output
         if result["verdict"] == "accepted":
             output = result["file_output"] or result["stdout"]
-            if output.strip() != output_data.strip():
+            if not outputs_match(output, output_data):
                 result["verdict"] = "wrong_answer"
 
         result["stdout"] = result["stdout"][:10000]
