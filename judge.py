@@ -52,6 +52,10 @@ def get_probgate_problem(problem_id: str):
         return json.load(f)
 
 
+# USACO gives Java and Python twice the C++ time limit.
+TIME_LIMIT_MULTIPLIER = {"java21": 2, "py12": 2}
+
+
 @dataclass
 class JudgeOneParams:
     executable: dict
@@ -188,7 +192,8 @@ def judge(request: JudgeRequest):
                 (
                     JudgeOneParams(
                         executable=compile_result["executable"],
-                        timeout_ms=probgate_problem["time_limit_ms"],
+                        timeout_ms=probgate_problem["time_limit_ms"]
+                        * TIME_LIMIT_MULTIPLIER.get(request.language, 1),
                         file_io_name=probgate_problem["shortname"],
                         input_file_path=f"data_private/probgate/problems/{probgate_problem_id}/{test_case['input']}",
                         output_file_path=f"data_private/probgate/problems/{probgate_problem_id}/{test_case['output']}",
