@@ -2,6 +2,8 @@ import json
 import re
 import traceback
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 from fastapi.responses import PlainTextResponse, StreamingResponse
 import modal
 from fastapi import FastAPI, HTTPException
@@ -21,9 +23,9 @@ web_app.add_middleware(
 
 app = modal.App(
     "usaco-judge",
-    image=modal.Image.debian_slim().pip_install(
-        "fastapi[standard]", "pydantic", "requests"
-    ),
+    image=modal.Image.debian_slim()
+    .pip_install("fastapi[standard]", "pydantic", "requests")
+    .add_local_file("legacy_file_io_names.json", "/root/legacy_file_io_names.json"),
     volumes={"/root/data_private": modal.Volume.from_name("usaco-problems")},
 )
 
@@ -53,6 +55,19 @@ def get_probgate_problem(problem_id: str):
         return json.load(f)
 
 
+@cache
+def get_legacy_file_io_names() -> dict[str, str]:
+    """
+    {"usaco-84": "ctiming", ...}: the USACO problems that use file I/O, i.e. the
+    program reads {name}.in and writes {name}.out (copied from the old judge).
+
+    These are the problems from before USACO switched to stdin/stdout in
+    December 2020. Every later problem uses stdin/stdout only.
+    """
+    with open(Path(__file__).with_name("legacy_file_io_names.json"), "r") as f:
+        return json.load(f)
+
+
 def get_extra_index():
     """
     {problem_id: {"num_tests", "time_limit_ms", "file_io_name"}} for test data
@@ -68,6 +83,7 @@ def get_extra_index():
 @dataclass
 class ResolvedProblem:
     timeout_ms: int
+    # Set only for problems that use file I/O. See get_legacy_file_io_names().
     file_io_name: str | None
     # (input path, output path) for each test case
     tests: list[tuple[str, str]]
@@ -95,7 +111,7 @@ def resolve_problem(problem_id: str) -> ResolvedProblem:
             problem_dir = f"data_private/probgate/problems/{probgate_problem_id}"
             return ResolvedProblem(
                 timeout_ms=probgate_problem["time_limit_ms"],
-                file_io_name=probgate_problem["shortname"],
+                file_io_name=get_legacy_file_io_names().get(f"usaco-{usaco_id}"),
                 tests=[
                     (
                         f"{problem_dir}/{test_case['input']}",
@@ -123,6 +139,24 @@ def resolve_problem(problem_id: str) -> ResolvedProblem:
     if usaco_match and usaco_match.group(1) not in get_usaco_problems():
         raise ProblemNotFound("Problem not found")
     raise ProblemNotFound("We don't have test data for this problem yet.")
+
+
+def get_output_to_grade(
+    file_io_name: str | None, stdout: str, file_output: str | None
+) -> str | None:
+    """
+    The output that gets compared to the expected output, like on USACO.
+
+    Problems that use file I/O (file_io_name is set) are graded on the output
+    file only, so stdout is ignored. Every other problem is graded on stdout
+    only. Returns None if a file I/O problem never created its output file.
+
+    An output file that exists but is empty is still the program's output, so
+    it must not fall back to stdout.
+    """
+    if file_io_name:
+        return file_output
+    return stdout
 
 
 @dataclass
@@ -183,8 +217,10 @@ def judge_one(
     if "internal_error" not in result:
         # Naive grader: Check for identical output
         if result["verdict"] == "accepted":
-            output = result["file_output"] or result["stdout"]
-            if output.strip() != output_data.strip():
+            output = get_output_to_grade(
+                params.file_io_name, result["stdout"], result["file_output"]
+            )
+            if output is None or output.strip() != output_data.strip():
                 result["verdict"] = "wrong_answer"
 
         result["stdout"] = result["stdout"][:10000]

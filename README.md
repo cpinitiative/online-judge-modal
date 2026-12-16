@@ -36,6 +36,11 @@ The judge uses probgate data for USACO problems when it has it, and this data
 otherwise. `/judge` accepts `1251`, `usaco-1251` or `cses-1164`.
 `GET /problems-with-test-data.json` lists every problem that can be judged.
 
+USACO problems from before December 2020 use file I/O (`legacy_file_io_names.json`
+has the file name for each one). They're graded on the output file only, so a
+program that prints to stdout, or never writes its output file, gets Wrong
+Answer, like on USACO. Every other problem is graded on stdout only.
+
 ## Deploying Judge
 
 ```
