@@ -14,6 +14,8 @@ pip install -r requirements.txt
 modal run scrape.py
 ```
 
+See [PROBGATE.md](PROBGATE.md) for how the Probgate data is structured.
+
 ## Deploying Judge
 
 ```
