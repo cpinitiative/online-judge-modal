@@ -1,6 +1,10 @@
 import json
+import os
+import subprocess
+import tempfile
 import traceback
 from dataclasses import dataclass
+from typing import Optional
 from fastapi.responses import PlainTextResponse, StreamingResponse
 import modal
 from fastapi import FastAPI, HTTPException
@@ -20,9 +24,9 @@ web_app.add_middleware(
 
 app = modal.App(
     "usaco-judge",
-    image=modal.Image.debian_slim().pip_install(
-        "fastapi[standard]", "pydantic", "requests"
-    ),
+    image=modal.Image.debian_slim()
+    .apt_install("g++")
+    .pip_install("fastapi[standard]", "pydantic", "requests"),
     volumes={"/root/data_private": modal.Volume.from_name("usaco-problems")},
 )
 
@@ -52,6 +56,34 @@ def get_probgate_problem(problem_id: str):
         return json.load(f)
 
 
+def compile_grader(path):
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["g++", "-std=c++17", "-O2", "-o", f"{tmp}/grader", path], check=True)
+        with open(f"{tmp}/grader", "rb") as f:
+            return f.read()
+
+
+def grade(input_data, output, answer, grader):
+    if grader is None:
+        return output.strip() == answer.strip()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, data in [("input", input_data), ("output", output), ("answer", answer)]:
+            with open(f"{tmp}/{name}", "w") as f:
+                f.write(data)
+        with open(f"{tmp}/grader", "wb") as f:
+            f.write(grader)
+        # Make the grader executable
+        os.chmod(f"{tmp}/grader", 0o700)
+
+        result = subprocess.run(["./grader"], cwd=tmp, capture_output=True, text=True, timeout=30, check=True)
+
+    verdict = result.stdout.strip()
+    if verdict not in ("A", "W"):
+        raise Exception(f"Unexpected grader verdict: {verdict}")
+    return verdict == "A"
+
+
 @dataclass
 class JudgeOneParams:
     executable: dict
@@ -59,6 +91,7 @@ class JudgeOneParams:
     file_io_name: str
     input_file_path: str
     output_file_path: str
+    grader: Optional[bytes]
     result_attrs: dict
 
 
@@ -108,10 +141,9 @@ def judge_one(
         result = {"internal_error": response.text}
 
     if "internal_error" not in result:
-        # Naive grader: Check for identical output
         if result["verdict"] == "accepted":
             output = result["file_output"] or result["stdout"]
-            if output.strip() != output_data.strip():
+            if not grade(input_data, output, output_data, params.grader):
                 result["verdict"] = "wrong_answer"
 
         result["stdout"] = result["stdout"][:10000]
@@ -184,6 +216,12 @@ def judge(request: JudgeRequest):
             ):
                 return
 
+            grader = None
+            if "grader" in probgate_problem:
+                grader = compile_grader(
+                    f"data_private/probgate/problems/{probgate_problem_id}/{probgate_problem['grader']}"
+                )
+
             yield from judge_one.map(
                 (
                     JudgeOneParams(
@@ -192,6 +230,7 @@ def judge(request: JudgeRequest):
                         file_io_name=probgate_problem["shortname"],
                         input_file_path=f"data_private/probgate/problems/{probgate_problem_id}/{test_case['input']}",
                         output_file_path=f"data_private/probgate/problems/{probgate_problem_id}/{test_case['output']}",
+                        grader=grader,
                         result_attrs={
                             "test_case": i,
                             "total_test_cases": len(probgate_problem["tests"]),
