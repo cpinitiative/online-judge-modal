@@ -10,6 +10,7 @@ import math
 import traceback
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from typing import Literal
 
 import httpx2
@@ -21,10 +22,11 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 import problems
-from checkers import check
+from checkers import check, compared_by
 from update import update
 
 EXECUTOR = "https://v3nuswv3poqzw6giv37wmrt6su0krxvt.lambda-url.us-east-1.on.aws"
+SHOWN = 10_000  # characters of an input or output; some have millions
 runs_at_once = asyncio.Semaphore(100)  # each has its test in memory
 # With httpx2's own limit of 100 connections, nobody could compile while 100 programs run.
 http = httpx2.AsyncClient(timeout=60, limits=httpx2.Limits(max_connections=None))
@@ -53,14 +55,37 @@ class Submission(BaseModel, coerce_numbers_to_str=True):
 
 @web_app.post("/judge")
 def judge(submission: Submission):
-    try:
+    with errors_for_browsers():
         problem, tests = problems.load(submission.problem_id)
+    return StreamingResponse(events(submission, problem, tests), media_type="text/event-stream")
+
+
+@web_app.get("/tests/{problem_id}/{number}")
+def show_test(problem_id: str, number: int, full: bool = False):
+    with errors_for_browsers():
+        problem, tests = problems.load(problem_id)
+        if not 1 <= number <= len(tests):
+            raise problems.CannotJudge(f"This problem has tests 1 to {len(tests)}.")
+        input, answer = tests.read(number - 1)
+    end = None if full else SHOWN
+    test = {
+        "input": {"text": input[:end], "length": len(input)},
+        "answer": {"text": answer[:end], "length": len(answer)},
+        "compared_by": compared_by(problem.id),
+    }
+    return JSONResponse(test, headers={"Cache-Control": "max-age=600"})
+
+
+@contextmanager
+def errors_for_browsers():
+    """FastAPI's own answer to an exception has no CORS headers, so browsers would hide it."""
+    try:
+        yield
     except problems.CannotJudge as e:
         raise HTTPException(404, str(e))
-    except Exception as e:  # FastAPI's own answer has no CORS headers, so browsers would hide it
+    except Exception as e:
         traceback.print_exc()
         raise HTTPException(500, repr(e))
-    return StreamingResponse(events(submission, problem, tests), media_type="text/event-stream")
 
 
 @web_app.exception_handler(RequestValidationError)
@@ -100,7 +125,7 @@ async def run_test(problem, tests, i, executable, options):
                 if message:
                     result.update(verdict="wrong_answer", message=message)
         for output in ("stdout", "stderr", "file_output"):
-            result[output] = result[output] and result[output][:10_000]
+            result[output] = result[output] and result[output][:SHOWN]
     except Exception as e:
         traceback.print_exc()
         result = {"internal_error": repr(e), "message": "Something went wrong in the judge. Please try again."}
