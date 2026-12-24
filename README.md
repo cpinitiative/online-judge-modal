@@ -34,13 +34,14 @@ pytest
 The judge runs in the Modal workspace `cpinitiative`, in the environment `claude`. To deploy it:
 
 ```bash
+modal profile activate cpinitiative
 modal deploy --env claude judge.py
 ```
 
 ## After a contest
 
 1. Wait until [usaco-problems](https://github.com/cpinitiative/usaco-problems) has the new problems.
-2. Get the new problems and their tests:
+2. Get the new problems and their tests, also with the profile `cpinitiative`:
 
    ```bash
    modal run --env claude --detach judge.py::update_test_data
@@ -48,7 +49,7 @@ modal deploy --env claude judge.py
 
    This downloads tests that are missing and asks whether USACO has corrected those from the last two months. usaco.org is a small site, so please don't make it ask more often or faster.
 
-   If usaco.org refuses a request, the update stops with an error, and the judge goes on with the tests it has. Then download the zips in a browser into an empty folder and copy them into the volume:
+   If usaco.org refuses a request, the update stops with an error, and the judge goes on with the tests it has. Then download the zips in a browser, from the results page of the contest, into an empty folder and copy them into the volume:
 
    ```bash
    modal volume put --env claude --force judge-test-data <folder> usaco
