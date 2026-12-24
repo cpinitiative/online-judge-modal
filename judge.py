@@ -1,228 +1,171 @@
+"""The online judge of the USACO Guide IDE and USACO Guide's groups.
+
+https://github.com/cpinitiative/online-judge-rust compiles and runs the programs on AWS Lambda. This
+app has the tests. It starts one run per test, checks the outputs and streams the results.
+"""
+
+import asyncio
 import json
+import math
 import traceback
-from dataclasses import dataclass
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from typing import Literal
+
+import httpx2
 import modal
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-import requests
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from pydantic import BaseModel
+
+import problems
+from checkers import check
+from update import update
+
+EXECUTOR = "https://v3nuswv3poqzw6giv37wmrt6su0krxvt.lambda-url.us-east-1.on.aws"
+runs_at_once = asyncio.Semaphore(100)  # each has its test in memory
+# With httpx2's own limit of 100 connections, nobody could compile while 100 programs run.
+http = httpx2.AsyncClient(timeout=60, limits=httpx2.Limits(max_connections=None))
+checks = ProcessPoolExecutor(4)  # in a thread, a slow check would hold up all other submissions
 
 web_app = FastAPI()
-
-web_app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app = modal.App(
-    "usaco-judge",
-    image=modal.Image.debian_slim().pip_install(
-        "fastapi[standard]", "pydantic", "requests"
-    ),
-    volumes={"/root/data_private": modal.Volume.from_name("usaco-problems")},
-)
-
-COMPILE_URL = (
-    "https://v3nuswv3poqzw6giv37wmrt6su0krxvt.lambda-url.us-east-1.on.aws/compile"
-)
-EXECUTE_URL = (
-    "https://v3nuswv3poqzw6giv37wmrt6su0krxvt.lambda-url.us-east-1.on.aws/execute"
-)
-LARGE_INPUT_URL = (
-    "https://v3nuswv3poqzw6giv37wmrt6su0krxvt.lambda-url.us-east-1.on.aws/large-input"
-)
-
-
-def get_usaco_problems():
-    with open("data_private/usaco/problems.json", "r") as f:
-        return json.load(f)
-
-
-def get_usaco_to_probgate_mapping():
-    with open("data_private/probgate/usaco_to_probgate_mapping.json", "r") as f:
-        return json.load(f)
-
-
-def get_probgate_problem(problem_id: str):
-    with open(f"data_private/probgate/problems/{problem_id}/config.json", "r") as f:
-        return json.load(f)
-
-
-@dataclass
-class JudgeOneParams:
-    executable: dict
-    timeout_ms: int
-    file_io_name: str
-    input_file_path: str
-    output_file_path: str
-    result_attrs: dict
-
-
-@app.function(region="us-east", cloud="aws")
-def judge_one(
-    params: JudgeOneParams,
-):
-    with open(params.input_file_path, "r") as f:
-        input_data = f.read()
-    with open(params.output_file_path, "r") as f:
-        output_data = f.read()
-
-    if len(input_data) > 2_000_000:
-        # There's a 6 MB limit for AWS lambda functions
-        response = requests.post(
-            LARGE_INPUT_URL,
-        )
-        result = response.json()
-        requests.put(
-            result["presigned_url"],
-            data=input_data,
-        )
-        stdin, stdin_id = None, result["input_id"]
-    else:
-        stdin, stdin_id = input_data, None
-
-    response = requests.post(
-        EXECUTE_URL,
-        json={
-            "executable": params.executable,
-            "options": {
-                "stdin": stdin,
-                "stdin_id": stdin_id,
-                "timeout_ms": params.timeout_ms,
-                "file_io_name": params.file_io_name,
-            },
-        },
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        result = response.json()
-
-        if result["full_output_url"] is not None:
-            response = requests.get(result["full_output_url"])
-            result = response.json()
-    except requests.JSONDecodeError:
-        result = {"internal_error": response.text}
-
-    if "internal_error" not in result:
-        # Naive grader: Check for identical output
-        if result["verdict"] == "accepted":
-            output = result["file_output"] or result["stdout"]
-            if output.strip() != output_data.strip():
-                result["verdict"] = "wrong_answer"
-
-        result["stdout"] = result["stdout"][:10000]
-        result["stderr"] = result["stderr"][:10000]
-        if result["file_output"] is not None:
-            result["file_output"] = result["file_output"][:10000]
-
-    result = {
-        **result,
-        **params.result_attrs,
-    }
-
-    return f"event: execute\ndata: {json.dumps(result)}\n\n"
-
-
-def compile(source_code: str, compiler_options: str, language: str):
-    response = requests.post(
-        COMPILE_URL,
-        json={
-            "source_code": source_code,
-            "compiler_options": compiler_options,
-            "language": language,
-        },
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        return response.json()
-    except requests.JSONDecodeError:
-        raise Exception(response.text)
-
-
-class JudgeRequest(BaseModel):
-    problem_id: str
-    source_code: str
-    compiler_options: str
-    language: str
-
-
-@web_app.post("/judge")
-def judge(request: JudgeRequest):
-    problems = get_usaco_problems()
-    problem_id = request.problem_id
-
-    if problem_id not in problems:
-        raise HTTPException(status_code=404, detail="Problem not found")
-
-    usaco_to_probgate_mapping = get_usaco_to_probgate_mapping()
-    if problem_id not in usaco_to_probgate_mapping:
-        raise HTTPException(
-            status_code=404, detail="We don't have test data for this problem yet."
-        )
-
-    probgate_problem_id = usaco_to_probgate_mapping[problem_id]
-    probgate_problem = get_probgate_problem(probgate_problem_id)
-
-    def _judge():
-        try:
-            compile_result = compile(
-                request.source_code, request.compiler_options, request.language
-            )
-
-            if "compile_output" in compile_result:
-                yield f"event: compile\ndata: {json.dumps(compile_result['compile_output'])}\n\n"
-            else:
-                yield f"event: compile\ndata: {json.dumps(compile_result)}\n\n"
-
-            if (
-                "executable" not in compile_result
-                or compile_result["executable"] is None
-            ):
-                return
-
-            yield from judge_one.map(
-                (
-                    JudgeOneParams(
-                        executable=compile_result["executable"],
-                        timeout_ms=probgate_problem["time_limit_ms"],
-                        file_io_name=probgate_problem["shortname"],
-                        input_file_path=f"data_private/probgate/problems/{probgate_problem_id}/{test_case['input']}",
-                        output_file_path=f"data_private/probgate/problems/{probgate_problem_id}/{test_case['output']}",
-                        result_attrs={
-                            "test_case": i,
-                            "total_test_cases": len(probgate_problem["tests"]),
-                        },
-                    )
-                    for i, test_case in enumerate(probgate_problem["tests"])
-                ),
-                order_outputs=False,
-            )
-        except Exception as e:
-            # Kinda dumb but we can't have newlines, so we use repr()
-            yield f"event: error\ndata: {repr(e)}. {repr(traceback.format_exc())}\n\n"
-
-    return StreamingResponse(
-        _judge(),
-        media_type="text/event-stream",
-    )
+web_app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
 @web_app.get("/")
-async def root():
+def root():
     return PlainTextResponse("Judge OK")
 
 
-@web_app.get("/usaco-problems.json")
-async def get_usaco_problems_route():
-    problems = get_usaco_problems()
-    return problems
+@web_app.get("/problems-with-test-data.json")
+def problems_with_test_data():
+    return problems.ids_with_test_data()
 
 
-@app.function(region="us-east")
+class Submission(BaseModel, coerce_numbers_to_str=True):
+    problem_id: str  # the IDE sends a number
+    source_code: str
+    compiler_options: str
+    language: Literal["cpp", "java21", "py12"]
+
+
+@web_app.post("/judge")
+def judge(submission: Submission):
+    try:
+        problem, tests = problems.load(submission.problem_id)
+    except problems.CannotJudge as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:  # FastAPI's own answer has no CORS headers, so browsers would hide it
+        traceback.print_exc()
+        raise HTTPException(500, repr(e))
+    return StreamingResponse(events(submission, problem, tests), media_type="text/event-stream")
+
+
+@web_app.exception_handler(RequestValidationError)
+def invalid_request(request, error):
+    details = "; ".join(f"{e['loc'][-1]}: {e['msg']}" for e in error.errors())
+    return JSONResponse({"detail": f"Invalid request: {details}"}, 422)
+
+
+async def events(submission, problem, tests):
+    """Yields a "compile" event, then an "execute" event for each test as soon as it's done."""
+    try:
+        compiled = await call_executor("/compile", submission.model_dump(exclude={"problem_id"}))
+        yield f"event: compile\ndata: {json.dumps(compiled['compile_output'])}\n\n"
+        executable = compiled["executable"]
+        if executable is None:
+            return
+
+        # Java's own stack of 1 MB is too small for deep recursion
+        executable["run_command"] = executable["run_command"].replace("java ", "java -Xss64m ")
+        seconds = math.ceil(problem.time_limit_ms(submission.language) / 1000)  # the executor would round down
+        options = {"timeout_ms": seconds * 1000, "file_io_name": problem.file_name}
+        runs = [run_test(problem, tests, i, executable, options) for i in range(len(tests))]
+        for run in asyncio.as_completed(runs):
+            yield f"event: execute\ndata: {json.dumps(await run)}\n\n"
+    except Exception as e:
+        traceback.print_exc()
+        yield f"event: error\ndata: {e!r}\n\n"
+
+
+async def run_test(problem, tests, i, executable, options):
+    try:
+        async with runs_at_once:
+            input, answer = await asyncio.to_thread(tests.read, i)
+            result = await execute(executable, input, options)
+            if result["verdict"] == "accepted":
+                message = await find_mistake(problem, input, result, answer)
+                if message:
+                    result.update(verdict="wrong_answer", message=message)
+        for output in ("stdout", "stderr", "file_output"):
+            result[output] = result[output] and result[output][:10_000]
+    except Exception as e:
+        traceback.print_exc()
+        result = {"internal_error": repr(e), "message": "Something went wrong in the judge. Please try again."}
+    return {**result, "test_case": i, "total_test_cases": len(tests)}
+
+
+async def find_mistake(problem, input, result, answer):
+    """Returns None if the output is right, otherwise a message for the author of the program."""
+    global checks
+    name = problem.file_name
+    output = result["file_output"] if name else result["stdout"]
+    if name and not output:
+        return f"The file {name}.out is missing or empty. The program has to write its output there, not to stdout."
+    pool = checks
+    try:
+        return await asyncio.get_running_loop().run_in_executor(pool, check, problem.id, input, output, answer)
+    except BrokenProcessPool:
+        # One process has died, for example for lack of memory. Its pool doesn't accept any more work.
+        if checks is pool:
+            checks = ProcessPoolExecutor(4)
+        raise
+
+
+async def execute(executable, input, options):
+    # The executor accepts 2 MB per request. The program has to fit in too, and in JSON every newline
+    # takes two characters.
+    if len(input) > 1_000_000:
+        upload = await call_executor("/large-input")
+        (await http.put(upload["presigned_url"], content=input)).raise_for_status()
+        options = {**options, "stdin_id": upload["input_id"]}
+    else:
+        options = {**options, "stdin": input}
+    result = await call_executor("/execute", {"executable": executable, "options": options})
+    if result["full_output_url"] and result["verdict"] == "accepted":
+        async with http.stream("GET", result["full_output_url"]) as response:
+            # The longest right output has 14 MB. If this one is much longer, its beginning will do.
+            if int(response.raise_for_status().headers["Content-Length"]) < 30_000_000:
+                result = json.loads(await response.aread())
+    return result
+
+
+async def call_executor(path, body=None):
+    response = await http.post(EXECUTOR + path, json=body)
+    if response.is_error:
+        raise RuntimeError(f"The executor answered {response.status_code} to {path}: {response.text[:1000]}")
+    return response.json()
+
+
+app = modal.App(
+    "usaco-judge",
+    image=modal.Image.debian_slim(python_version="3.14")
+    .pip_install_from_requirements("requirements.txt")
+    .add_local_python_source("checkers", "problems", "update"),
+    volumes={"/data": problems.volume},
+)
+
+
+# In the executor's region. The snapshot makes cold starts faster, and people often submit again within minutes.
+@app.function(region="us-east", memory=1024, enable_memory_snapshot=True, scaledown_window=300)
+@modal.concurrent(max_inputs=10)
 @modal.asgi_app()
 def fastapi_app():
     return web_app
+
+
+@app.function(timeout=6 * 60 * 60)
+def update_test_data():
+    update()

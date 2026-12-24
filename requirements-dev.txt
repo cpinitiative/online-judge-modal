@@ -1,0 +1,4 @@
+# For deploying and testing. Modal retires old clients, so keep it current.
+-r requirements.txt
+modal==1.7.1
+pytest==9.2.0
