@@ -29,18 +29,21 @@ You need Python 3.12 or newer.
 ```bash
 pip install -r requirements-dev.txt
 pytest
-MODAL_IMAGE_BUILDER_VERSION=2025.06 modal deploy judge.py
 ```
 
-The variable is needed because the workspace's default image builder is from 2023 and doesn't have Python 3.14.
+The judge runs in the Modal workspace `cpinitiative`, in the environment `claude`. To deploy it:
+
+```bash
+modal deploy --env claude judge.py
+```
 
 ## After a contest
 
-1. Wait until [usaco-problems](https://github.com/cpinitiative/usaco-problems) has the new problems. Its `problems.json` links to the tests on usaco.org.
+1. Wait until [usaco-problems](https://github.com/cpinitiative/usaco-problems) has the new problems.
 2. Get the new problems and their tests:
 
    ```bash
-   MODAL_IMAGE_BUILDER_VERSION=2025.06 modal run --detach judge.py::update_test_data
+   modal run --env claude --detach judge.py::update_test_data
    ```
 
    This downloads tests that are missing and asks whether USACO has corrected those from the last two months. usaco.org is a small site, so please don't make it ask more often or faster.
@@ -48,7 +51,7 @@ The variable is needed because the workspace's default image builder is from 202
    If usaco.org refuses a request, the update stops with an error, and the judge goes on with the tests it has. Then download the zips in a browser into an empty folder and copy them into the volume:
 
    ```bash
-   modal volume put --force judge-test-data <folder> usaco
+   modal volume put --env claude --force judge-test-data <folder> usaco
    ```
 
 3. Look for statements that say that *any* solution will be accepted. These problems need a checker, otherwise the judge rejects right programs that find another solution than USACO's. [`checkers/__init__.py`](checkers/__init__.py) explains how to write one. Then deploy the judge again.

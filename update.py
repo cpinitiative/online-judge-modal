@@ -13,6 +13,7 @@ import httpx2
 import problems
 
 PROBLEMS_URL = "https://raw.githubusercontent.com/cpinitiative/usaco-problems/main/problems.json"
+TEST_DATA_URL = "https://usaco.org/current/data/"
 TWO_MONTHS = 60 * 24 * 60 * 60  # seconds
 SEASON = 39  # problems
 
@@ -20,13 +21,13 @@ SEASON = 39  # problems
 def update():
     with httpx2.Client(headers={"User-Agent": "test-data-scraper/1.0"}, timeout=120) as client:
         response = client.get(PROBLEMS_URL).raise_for_status()
-        urls = [problem["testData"] for problem in response.json().values() if "testData" in problem]
-        if not urls:
-            raise RuntimeError("problems.json has no links to test data")
+        names = [problem["testData"] for problem in response.json().values() if "testData" in problem]
+        if not names:
+            raise RuntimeError("problems.json has no test data")
         save(problems.DATA / "problems.json", response.content)
 
-        for i, url in enumerate(reversed(urls)):  # the newest first
-            path = problems.DATA / "usaco" / url.rsplit("/")[-1]
+        for i, name in enumerate(reversed(names)):  # the newest first
+            path = problems.DATA / "usaco" / name
             if path.exists():
                 # USACO sometimes corrects tests in the weeks after a contest. The dates alone don't
                 # tell which contests are recent: on 2026-05-18 all files on the site got a new one.
@@ -34,7 +35,7 @@ def update():
                 if not recent:
                     continue
             time.sleep(1)
-            download(client, url, path)
+            download(client, TEST_DATA_URL + name, path)
 
 
 def download(client, url, path):

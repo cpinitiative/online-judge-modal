@@ -225,7 +225,7 @@ def test_unknown_problem(fake_judge):
 
 def test_problem_without_test_data(fake_judge):
     fake_judge.add("1")
-    fake_judge.add("2", testData="https://usaco.org/current/data/not_downloaded_yet.zip")
+    fake_judge.add("2", testData="not_downloaded_yet.zip")
     for problem_id in ["1", "2"]:
         message = error(fake_judge, 404, json={**VALID_REQUEST, "problem_id": problem_id})
         assert message == "We don't have test data for this problem yet."
@@ -265,7 +265,7 @@ def test_request_that_is_not_an_object(fake_judge):
 def test_problems_with_test_data(fake_judge):
     fake_judge.add("1")
     fake_judge.add("2", SUM)
-    fake_judge.add("3", testData="https://usaco.org/current/data/not_downloaded_yet.zip")
+    fake_judge.add("3", testData="not_downloaded_yet.zip")
     write_zip(fake_judge.data / "cses" / "1068.zip", SUM)
     assert fake_judge.client.get("/problems-with-test-data.json").json() == ["usaco-2", "cses-1068"]
 

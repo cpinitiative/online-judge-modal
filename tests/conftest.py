@@ -42,7 +42,7 @@ class FakeJudge:
     def add(self, number, tests=None, input="stdin", **fields):
         self.problems[number] = {"input": input, **fields}
         if tests:
-            self.problems[number]["testData"] = f"https://usaco.org/current/data/{number}.zip"
+            self.problems[number]["testData"] = f"{number}.zip"
             write_zip(self.data / "usaco" / f"{number}.zip", tests)
         (self.data / "problems.json").write_text(json.dumps(self.problems))
 

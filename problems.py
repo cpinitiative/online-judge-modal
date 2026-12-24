@@ -116,7 +116,7 @@ def read_problems():
     problems = {}
     for number, problem in json.loads((DATA / "problems.json").read_text()).items():
         id = f"usaco-{number}"
-        zip = DATA / "usaco" / problem["testData"].rsplit("/")[-1] if "testData" in problem else None
+        zip = DATA / "usaco" / problem["testData"] if "testData" in problem else None
         file = re.match(r"(\w+)\.in", problem["input"])
         problems[id] = Problem(id, zip, problem.get("timeLimitMs", 2000), file and file[1])
     for zip in sorted(DATA.glob("cses/*.zip")):

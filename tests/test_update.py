@@ -16,7 +16,7 @@ def days_ago(days):
 
 
 class FakeSites:
-    """GitHub with a problems.json and usaco.org with the zips it links to."""
+    """GitHub with a problems.json and usaco.org with the zips that it names."""
 
     def __init__(self, tmp_path):
         self.tmp_path = tmp_path
@@ -31,7 +31,7 @@ class FakeSites:
     def answer(self, request):
         assert request.headers["User-Agent"] == "test-data-scraper/1.0"
         if request.url.host == "raw.githubusercontent.com":
-            problems = {i: {"testData": f"https://usaco.org/current/data/{name}"} for i, name in enumerate(self.zips)}
+            problems = {i: {"testData": name} for i, name in enumerate(self.zips)}
             return httpx2.Response(200, json=problems | {"999": {"title": "has no test data"}})
 
         assert request.url.host == "usaco.org"
