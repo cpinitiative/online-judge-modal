@@ -46,13 +46,11 @@ class FakeJudge:
             write_zip(self.data / "usaco" / f"{number}.zip", tests)
         (self.data / "problems.json").write_text(json.dumps(self.problems))
 
-    def submit(self, problem_id, program=lambda input: "", language="cpp"):
+    def submit(self, problem_id, program=lambda input: "", language="cpp", **fields):
         """Returns the events. The program returns its stdout or parts of the executor's answer."""
         self.program = program
-        response = self.client.post(
-            "/judge",
-            json={"problem_id": problem_id, "source_code": "code", "compiler_options": "-O2", "language": language},
-        )
+        request = {"problem_id": problem_id, "source_code": "code", "compiler_options": "-O2", "language": language}
+        response = self.client.post("/judge", json=request | fields)
         assert response.status_code == 200, response.text
         events = re.findall(r"event: (\w+)\ndata: (.*)\n\n", response.text)
         assert "".join(f"event: {event}\ndata: {data}\n\n" for event, data in events) == response.text

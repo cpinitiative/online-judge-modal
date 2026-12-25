@@ -200,10 +200,29 @@ class TestFileProblems:
         [result] = fake_judge.results("1", lambda input: {"file_output": "4\n", "stdout": "3\n"})
         assert result["verdict"] == "wrong_answer"
 
+    @pytest.mark.parametrize(
+        "file_output, stdout, verdict",
+        [
+            (None, "3\n", "accepted"),
+            (None, "4\n", "wrong_answer"),
+            ("3\n", "debugging", "accepted"),
+            ("4\n", "3\n", "wrong_answer"),
+            ("", "3\n", "wrong_answer"),
+        ],
+    )
+    def test_allow_stdout(self, fake_judge, file_output, stdout, verdict):
+        output = {"file_output": file_output, "stdout": stdout}
+        [result] = fake_judge.results("1", lambda input: output, allow_stdout=True)
+        assert result["verdict"] == verdict
+        # The program can read either
+        [options] = fake_judge.executions
+        assert options["file_io_name"] == "cowdating" and options["stdin"] == "1 2"
 
-def test_stdout_problems_ignore_files(fake_judge):
+
+@pytest.mark.parametrize("allow_stdout", [False, True])
+def test_stdout_problems_ignore_files(fake_judge, allow_stdout):
     fake_judge.add("1", [("1 2", "3")])
-    [result] = fake_judge.results("1", lambda input: {"file_output": "3", "stdout": "4"})
+    [result] = fake_judge.results("1", lambda input: {"file_output": "3", "stdout": "4"}, allow_stdout=allow_stdout)
     assert result["verdict"] == "wrong_answer"
 
 

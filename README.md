@@ -15,6 +15,7 @@ The judge behind the [USACO Guide IDE](https://ide.usaco.guide/). It runs progra
 - `source_code`
 - `compiler_options`
 - `language`: `cpp`, `java21` or `py12`
+- `allow_stdout`: optional, for problems with files (see below)
 
 and answers with server-sent events: `compile`, then `execute` for each test as soon as it's done. A wrong answer has a `message` that says what is wrong. If something breaks, there is an `error` event. `GET /problems-with-test-data.json` lists the problems that can be judged.
 
@@ -22,7 +23,7 @@ and answers with server-sent events: `compile`, then `execute` for each test as 
 
 USACO problems have a time limit of 2 seconds unless the statement names another one, and twice as long for Java and Python. CSES problems have 2 seconds in all languages: CSES gives them 1 second, but on AWS some of the Guide's solutions take longer. For the same reason, a table in `problems.py` has longer limits for some USACO problems.
 
-USACO problems from before December 2020 use files: only what the program writes to the output file counts, not what it prints.
+USACO problems from before December 2020 use files: only what the program writes to the output file counts, not what it prints. The IDE keeps to that, because usaco.org does too. With `"allow_stdout": true`, a program that doesn't create the file may print its answer instead. USACO Guide's groups use that. The input always comes both ways, as a file and as standard input.
 
 ## Development
 

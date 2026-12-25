@@ -51,6 +51,7 @@ class Submission(BaseModel, coerce_numbers_to_str=True):
     source_code: str
     compiler_options: str
     language: Literal["cpp", "java21", "py12"]
+    allow_stdout: bool = False
 
 
 @web_app.post("/judge")
@@ -97,7 +98,7 @@ def invalid_request(request, error):
 async def events(submission, problem, tests):
     """Yields a "compile" event, then an "execute" event for each test as soon as it's done."""
     try:
-        compiled = await call_executor("/compile", submission.model_dump(exclude={"problem_id"}))
+        compiled = await call_executor("/compile", submission.model_dump(exclude={"problem_id", "allow_stdout"}))
         yield f"event: compile\ndata: {json.dumps(compiled['compile_output'])}\n\n"
         executable = compiled["executable"]
         if executable is None:
@@ -107,7 +108,7 @@ async def events(submission, problem, tests):
         executable["run_command"] = executable["run_command"].replace("java ", "java -Xss64m ")
         seconds = math.ceil(problem.time_limit_ms(submission.language) / 1000)  # the executor would round down
         options = {"timeout_ms": seconds * 1000, "file_io_name": problem.file_name}
-        runs = [run_test(problem, tests, i, executable, options) for i in range(len(tests))]
+        runs = [run_test(submission, problem, tests, i, executable, options) for i in range(len(tests))]
         for run in asyncio.as_completed(runs):
             yield f"event: execute\ndata: {json.dumps(await run)}\n\n"
     except Exception as e:
@@ -115,13 +116,13 @@ async def events(submission, problem, tests):
         yield f"event: error\ndata: {e!r}\n\n"
 
 
-async def run_test(problem, tests, i, executable, options):
+async def run_test(submission, problem, tests, i, executable, options):
     try:
         async with runs_at_once:
             input, answer = await asyncio.to_thread(tests.read, i)
             result = await execute(executable, input, options)
             if result["verdict"] == "accepted":
-                message = await find_mistake(problem, input, result, answer)
+                message = await find_mistake(problem, input, result, answer, submission.allow_stdout)
                 if message:
                     result.update(verdict="wrong_answer", message=message)
         for output in ("stdout", "stderr", "file_output"):
@@ -132,10 +133,12 @@ async def run_test(problem, tests, i, executable, options):
     return {**result, "test_case": i, "total_test_cases": len(tests)}
 
 
-async def find_mistake(problem, input, result, answer):
+async def find_mistake(problem, input, result, answer, allow_stdout):
     """Returns None if the output is right, otherwise a message for the author of the program."""
     global checks
     name = problem.file_name
+    if allow_stdout and result["file_output"] is None:
+        name = None  # the program hasn't created the file
     output = result["file_output"] if name else result["stdout"]
     if name and not output:
         return f"The file {name}.out is missing or empty. The program has to write its output there, not to stdout."
