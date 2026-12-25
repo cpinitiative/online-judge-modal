@@ -18,6 +18,8 @@ The judge behind the [USACO Guide IDE](https://ide.usaco.guide/). It runs progra
 
 and answers with server-sent events: `compile`, then `execute` for each test as soon as it's done. A wrong answer has a `message` that says what is wrong. If something breaks, there is an `error` event. `GET /problems-with-test-data.json` lists the problems that can be judged.
 
+`GET /tests/1251/3` returns the `input` and the official `answer` of a problem's third test, each with its `text` and the `length` of the whole text. The texts are cut after 10,000 characters, like the outputs in the events, unless you add `?full=true`. `compared_by` is `lines`, `words` or, if other answers can be right too, `checker`.
+
 USACO problems have a time limit of 2 seconds unless the statement names another one, and twice as long for Java and Python. CSES problems have 2 seconds in all languages: CSES gives them 1 second, but on AWS some of the Guide's solutions take longer. For the same reason, a table in `problems.py` has longer limits for some USACO problems.
 
 USACO problems from before December 2020 use files: only what the program writes to the output file counts, not what it prints.

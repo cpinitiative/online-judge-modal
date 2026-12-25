@@ -270,6 +270,56 @@ def test_problems_with_test_data(fake_judge):
     assert fake_judge.client.get("/problems-with-test-data.json").json() == ["usaco-2", "cses-1068"]
 
 
+@pytest.mark.parametrize(
+    "problem_id, compared_by",
+    [("1251", "lines"), ("1597", "checker"), ("cses-1068", "words"), ("cses-1092", "checker")],
+)
+def test_show_test(fake_judge, problem_id, compared_by):
+    fake_judge.add("1251", SUM)
+    fake_judge.add("1597", SUM)
+    for number in ["1068", "1092"]:
+        write_zip(fake_judge.data / "cses" / f"{number}.zip", SUM)
+    response = fake_judge.client.get(f"/tests/{problem_id}/2")
+    assert response.json() == {
+        "input": {"text": "3 4\n", "length": 4},
+        "answer": {"text": "7\n", "length": 2},
+        "compared_by": compared_by,
+    }
+    assert "max-age" in response.headers["Cache-Control"]
+
+
+@pytest.mark.parametrize("query, shown", [("", 10_000), ("?full=true", 30_000)])
+def test_show_long_test(fake_judge, query, shown):
+    input, answer = "1\n" * 15_000, "x" * 30_000
+    fake_judge.add("1", [(input, answer)])
+    test = fake_judge.client.get(f"/tests/1/1{query}").json()
+    assert test["input"] == {"text": input[:shown], "length": 30_000}
+    assert test["answer"] == {"text": answer[:shown], "length": 30_000}
+
+
+@pytest.mark.parametrize(
+    "path, status_code, message",
+    [
+        ("1/0", 404, "This problem has tests 1 to 3."),
+        ("1/4", 404, "This problem has tests 1 to 3."),
+        ("1/x", 422, "Invalid request: number: Input should be a valid integer"),
+        ("2/1", 404, "Problem not found"),
+        ("552/1", 404, "We can't judge interactive problems."),
+        ("3/1", 500, "BadZipFile"),
+        ("4/1", 500, "1.out"),  # the answer is missing
+    ],
+)
+def test_test_that_can_not_be_shown(fake_judge, path, status_code, message):
+    for number in ["1", "3", "4", "552"]:
+        fake_judge.add(number, SUM)
+    (fake_judge.data / "usaco" / "3.zip").write_text("not a zip")
+    write_zip(fake_judge.data / "usaco" / "4.zip", SUM, answer_name="{}.txt")
+    response = fake_judge.client.get(f"/tests/{path}", headers={"Origin": "https://ide.usaco.guide"})
+    assert response.status_code == status_code and message in response.json()["detail"]
+    assert response.headers["Access-Control-Allow-Origin"] == "*"
+    assert "Cache-Control" not in response.headers
+
+
 def test_root(fake_judge):
     assert fake_judge.client.get("/").text == "Judge OK"
 

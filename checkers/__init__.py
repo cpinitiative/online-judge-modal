@@ -80,12 +80,19 @@ class Tokens:
             raise self.error(f"There are extra words at the end, starting with {self.words[-1][:50]}.")
 
 
+def compared_by(problem_id):
+    """Says how an output is compared with the official answer. Only a checker accepts other answers."""
+    if problem_id in CHECKERS:
+        return "checker"
+    return "words" if problem_id.startswith("cses-") else "lines"
+
+
 def check(problem_id, input, output, answer):
     """Returns None if the output is right, otherwise a message that says what is wrong."""
     if problem_id not in CHECKERS:
         if output == answer:  # much faster for long outputs
             return None
-        if problem_id.startswith("cses-"):  # line breaks don't matter there
+        if compared_by(problem_id) == "words":  # line breaks don't matter
             return compare("Word", output.split(), answer.split())
         return compare("Line", lines(output), lines(answer))
 
