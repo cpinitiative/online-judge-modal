@@ -60,3 +60,10 @@ modal deploy --env claude judge.py
 3. Look for statements that say that *any* solution will be accepted. These problems need a checker, otherwise the judge rejects right programs that find another solution than USACO's. [`checkers/__init__.py`](checkers/__init__.py) explains how to write one. Then deploy the judge again.
 
 The tests of CSES problems don't change. They were copied once, from the old judge's S3 bucket `cpi-onlinejudge` to `cses/<number>.zip` in the volume.
+
+## Thanks
+
+Several ideas in this judge come from
+
+- [suryar113](https://github.com/suryar113): [more time for Java and Python](https://github.com/cpinitiative/online-judge-modal/pull/19), [grading only the output file](https://github.com/cpinitiative/online-judge-modal/pull/20) in problems that have one, [ignoring whitespace at the end of lines](https://github.com/cpinitiative/online-judge-modal/pull/18), [readable errors for invalid requests](https://github.com/cpinitiative/online-judge-modal/pull/21), and [many of the tests](https://github.com/cpinitiative/online-judge-modal/pull/22)
+- [aunncodes](https://github.com/aunncodes): [checkers for problems with several right answers](https://github.com/cpinitiative/online-judge-modal/pull/23), and the [report](https://github.com/cpinitiative/online-judge-modal/issues/14) that the judge accepted answers on the screen where USACO wants a file
